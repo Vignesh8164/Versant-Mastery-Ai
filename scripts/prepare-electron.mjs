@@ -11,7 +11,7 @@
  *
  * Run after `next build`:  node scripts/prepare-electron.mjs
  */
-import { cpSync, existsSync, rmSync, mkdirSync, copyFileSync } from "node:fs";
+import { cpSync, existsSync, rmSync, mkdirSync, copyFileSync, readdirSync } from "node:fs";
 import { execSync } from "node:child_process";
 import path from "node:path";
 
@@ -59,4 +59,37 @@ try {
 // Ship a copy of the Prisma schema (engine reads it for the datasource).
 copy(path.join(root, "prisma", "schema.prisma"), path.join(standalone, "prisma", "schema.prisma"));
 
-console.log("✓ standalone bundle ready for electron-builder");
+// ── Strip development-only artifacts so the installer never ships them ────────
+// `next build` copies dev databases, the seed source (which contains demo/admin
+// credentials) and the .env file into the standalone bundle. The packaged app
+// seeds from template.db and gets DATABASE_URL/AUTH_SECRET injected by
+// electron/main.js at runtime, so none of these belong in the release.
+console.log("→ stripping development artifacts from the release bundle");
+const stripped = [];
+const prismaDir = path.join(standalone, "prisma");
+if (existsSync(prismaDir)) {
+  for (const name of readdirSync(prismaDir)) {
+    const isStrayDb = (name.endsWith(".db") || name.endsWith(".db-journal")) && name !== "template.db";
+    const isSeedSource = name === "seed.ts";
+    if (isStrayDb || isSeedSource) {
+      rmSync(path.join(prismaDir, name), { force: true });
+      stripped.push("prisma/" + name);
+    }
+  }
+}
+for (const name of readdirSync(standalone)) {
+  if (name === ".env" || name.startsWith(".env.")) {
+    rmSync(path.join(standalone, name), { force: true });
+    stripped.push(name);
+  }
+}
+console.log(stripped.length ? `✓ removed: ${stripped.join(", ")}` : "✓ no dev artifacts present");
+
+// Defense-in-depth: fail the build if any dev DB / .env survived.
+const forbidden = ["prisma/dev.db", "prisma/dev.db-journal", "prisma/seed.ts", ".env"].filter((r) => existsSync(path.join(standalone, r)));
+if (forbidden.length) {
+  console.error("✗ release bundle still contains dev artifacts:", forbidden.join(", "));
+  process.exit(1);
+}
+
+console.log("✓ standalone bundle ready for electron-builder (template.db + schema.prisma only)");
