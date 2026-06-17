@@ -1,0 +1,33 @@
+appId: com.versant.mastery
+productName: Versant Mastery AI
+copyright: Copyright © 2026 Versant Mastery AI contributors
+
+directories:
+  output: dist-desktop
+  buildResources: build
+
+# Electron entry (main process) goes into the asar; the Next server, its node
+# modules, the Prisma engine and the seeded template DB ship unpacked under
+# resources/app (staged by scripts/prepare-electron.mjs).
+files:
+  - electron/**/*
+  - package.json
+asar: true
+extraResources:
+  - from: .next/standalone
+    to: app
+
+win:
+  target:
+    - nsis
+  # Add a 256x256 icon at build/icon.ico for branding (optional — defaults to
+  # the Electron icon if absent). Generate from public icons with any converter.
+  # icon: build/icon.ico
+
+nsis:
+  oneClick: true
+  perMachine: false
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Versant Mastery AI
+  allowToChangeInstallationDirectory: false

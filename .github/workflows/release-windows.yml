@@ -1,0 +1,29 @@
+name: Release (Windows)
+
+# Builds the desktop installer when a version tag is pushed (e.g. v1.0.1),
+# or on demand from the Actions tab.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  windows-installer:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: Build Windows installer
+        run: npm run release:windows
+        env:
+          DATABASE_URL: "file:./dev.db"
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: versant-windows-installer
+          path: dist-desktop/*.exe
+          if-no-files-found: error

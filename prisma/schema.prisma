@@ -1,0 +1,375 @@
+// ──────────────────────────────────────────────────────────────────────────
+// Versant Mastery AI — Prisma schema
+// Datasource: SQLite (zero-config, fully local & offline).
+//
+// SQLite notes:
+//   • No native enums or scalar lists → enum-like values are stored as String
+//     (allowed values are documented next to each field) and arrays/objects
+//     are stored as JSON strings (fields suffixed with `Json`).
+//   • Helper (de)serialization lives in src/lib/json.ts.
+// ──────────────────────────────────────────────────────────────────────────
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────────── Identity ────────────────────────────────
+
+model User {
+  id             String   @id @default(cuid())
+  email          String   @unique
+  name           String
+  passwordHash   String
+  role           String   @default("user") // "user" | "admin"
+  targetScore    Int? // desired Versant score (10–90)
+  nativeLanguage String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  sessions            Session[]
+  stats               UserStats?
+  settings            UserSettings?
+  practiceHistory     PracticeHistory[]
+  scores              Score[]
+  pronunciationReports PronunciationReport[]
+  vocabularyProgress  VocabularyProgress[]
+  userAchievements    UserAchievement[]
+  mockTests           MockTest[]
+  dailyPlans          DailyPlan[]
+  activityLogs        ActivityLog[]
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  userId    String
+  token     String   @unique
+  userAgent String?
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model UserSettings {
+  id              String  @id @default(cuid())
+  userId          String  @unique
+  ollamaModel     String? // selected Ollama model; null → server default
+  sttEngine       String  @default("auto") // "auto" | "whisper" | "browser"
+  ttsVoice        String?
+  ttsRate         Float   @default(1.0)
+  theme           String  @default("system") // "light" | "dark" | "system"
+  autoPlayPrompts Boolean @default(true)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model UserStats {
+  id                   String    @id @default(cuid())
+  userId               String    @unique
+  xp                   Int       @default(0)
+  level                Int       @default(1)
+  currentStreak        Int       @default(0)
+  longestStreak        Int       @default(0)
+  lastActiveDate       DateTime?
+  totalPracticeSeconds Int       @default(0)
+  totalSessions        Int       @default(0)
+
+  // Rolling skill averages (0–100), updated after each scored attempt.
+  avgFluency         Float @default(0)
+  avgPronunciation   Float @default(0)
+  avgVocabulary      Float @default(0)
+  avgSentenceMastery Float @default(0)
+  avgListening       Float @default(0)
+  avgOverall         Float @default(0)
+
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// ─────────────────────────── Practice & Scoring ───────────────────────────
+
+model PracticeHistory {
+  id          String   @id @default(cuid())
+  userId      String
+  module      String // reading | repeat | short_answer | sentence_build | story | open_question | vocabulary
+  difficulty  String? // beginner | intermediate | advanced | native
+  promptId    String? // id of the source content row
+  promptText  String?
+  expectedText String?
+  transcript  String? // what the speech engine recognized
+  audioUrl    String?
+  durationSec Float?
+  wpm         Float?
+  overallScore Float?
+  detailJson  String? // module-specific breakdown (JSON)
+  createdAt   DateTime @default(now())
+
+  user                User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  score               Score?
+  pronunciationReport PronunciationReport?
+
+  @@index([userId, module])
+  @@index([userId, createdAt])
+}
+
+model Score {
+  id            String   @id @default(cuid())
+  userId        String
+  practiceId    String?  @unique
+  mockTestId    String?
+  module        String
+  overall       Float
+  fluency       Float?
+  pronunciation Float?
+  vocabulary    Float?
+  grammar       Float?
+  accuracy      Float?
+  completeness  Float?
+  createdAt     DateTime @default(now())
+
+  user     User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  practice PracticeHistory? @relation(fields: [practiceId], references: [id], onDelete: Cascade)
+
+  @@index([userId, module])
+  @@index([userId, createdAt])
+}
+
+model PronunciationReport {
+  id           String   @id @default(cuid())
+  userId       String
+  practiceId   String?  @unique
+  speechRate   Float // words per minute
+  pauseCount   Int      @default(0)
+  longPauses   Int      @default(0)
+  avgPauseMs   Float    @default(0)
+  fillerCount  Int      @default(0)
+  fillersJson  String   @default("[]") // [{ word, count }]
+  problemWordsJson String @default("[]") // [{ word, issue, suggestion }]
+  problemSoundsJson String @default("[]") // ["th", "r", ...]
+  suggestionsJson String  @default("[]") // ["Slow down on ...", ...]
+  overall      Float    @default(0)
+  createdAt    DateTime @default(now())
+
+  user     User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  practice PracticeHistory? @relation(fields: [practiceId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
+
+// ──────────────────────────────── Content ─────────────────────────────────
+
+model ReadingPassage {
+  id         String   @id @default(cuid())
+  title      String
+  text       String
+  difficulty String // beginner | intermediate | advanced | native
+  wordCount  Int      @default(0)
+  category   String   @default("general")
+  source     String   @default("seed") // seed | generated | admin
+  createdAt  DateTime @default(now())
+
+  @@index([difficulty])
+}
+
+model RepeatSentence {
+  id         String   @id @default(cuid())
+  text       String
+  difficulty String
+  wordCount  Int      @default(0)
+  category   String   @default("general")
+  source     String   @default("seed")
+  createdAt  DateTime @default(now())
+
+  @@index([difficulty])
+}
+
+model ShortAnswerQuestion {
+  id                   String   @id @default(cuid())
+  question             String
+  acceptableAnswersJson String  @default("[]") // ["blue", "the sky is blue"]
+  category             String   @default("general")
+  difficulty           String   @default("beginner")
+  source               String   @default("seed")
+  createdAt            DateTime @default(now())
+
+  @@index([difficulty])
+}
+
+model SentenceBuild {
+  id              String   @id @default(cuid())
+  correctSentence String
+  scrambledJson   String // ["store","went","I","yesterday","the","to"]
+  difficulty      String   @default("intermediate")
+  category        String   @default("general")
+  source          String   @default("seed")
+  createdAt       DateTime @default(now())
+
+  @@index([difficulty])
+}
+
+model StoryPrompt {
+  id           String   @id @default(cuid())
+  title        String
+  imageUrl     String? // optional illustrative image
+  imagePrompt  String // textual scene description (used when no image)
+  keyPointsJson String  @default("[]") // narrative beats to hit
+  difficulty   String   @default("intermediate")
+  category     String   @default("general")
+  source       String   @default("seed")
+  createdAt    DateTime @default(now())
+
+  @@index([difficulty])
+}
+
+model OpenQuestion {
+  id          String   @id @default(cuid())
+  question    String
+  idealAnswer String // model answer for reference
+  tipsJson    String   @default("[]")
+  category    String   @default("general")
+  difficulty  String   @default("intermediate")
+  source      String   @default("seed")
+  createdAt   DateTime @default(now())
+
+  @@index([difficulty])
+}
+
+model VocabularyWord {
+  id            String   @id @default(cuid())
+  word          String   @unique
+  meaning       String
+  partOfSpeech  String   @default("noun")
+  synonymsJson  String   @default("[]")
+  antonymsJson  String   @default("[]")
+  exampleSentence String
+  difficulty    String   @default("intermediate")
+  category      String   @default("general")
+  source        String   @default("seed")
+  createdAt     DateTime @default(now())
+
+  progress VocabularyProgress[]
+}
+
+model VocabularyProgress {
+  id           String    @id @default(cuid())
+  userId       String
+  wordId       String
+  status       String    @default("new") // new | learning | mastered
+  timesReviewed Int      @default(0)
+  correctCount Int       @default(0)
+  lastReviewed DateTime?
+  nextReview   DateTime?
+  createdAt    DateTime  @default(now())
+
+  user User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  word VocabularyWord @relation(fields: [wordId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, wordId])
+  @@index([userId, status])
+}
+
+// ───────────────────────────── Gamification ───────────────────────────────
+
+model Achievement {
+  id          String   @id @default(cuid())
+  code        String   @unique // stable identifier, e.g. "streak_7"
+  title       String
+  description String
+  icon        String   @default("trophy") // lucide icon name
+  category    String   @default("general") // streak | practice | mastery | mock
+  xpReward    Int      @default(50)
+  metric      String   @default("count") // metric the threshold compares against
+  threshold   Int      @default(1)
+  createdAt   DateTime @default(now())
+
+  userAchievements UserAchievement[]
+}
+
+model UserAchievement {
+  id            String   @id @default(cuid())
+  userId        String
+  achievementId String
+  progress      Int      @default(0)
+  unlocked      Boolean  @default(false)
+  unlockedAt    DateTime?
+  createdAt     DateTime @default(now())
+
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  achievement Achievement @relation(fields: [achievementId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, achievementId])
+}
+
+// ──────────────────────────────── Mock test ───────────────────────────────
+
+model MockTest {
+  id               String    @id @default(cuid())
+  userId           String
+  status           String    @default("in_progress") // in_progress | completed | abandoned
+  overallScore     Float?
+  sectionScoresJson String   @default("{}") // { reading: 72, repeat: 65, ... }
+  responsesJson    String    @default("[]") // full per-question responses
+  improvementJson  String    @default("[]") // suggested focus areas
+  startedAt        DateTime  @default(now())
+  completedAt      DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+}
+
+// ───────────────────────── Planning & Activity ────────────────────────────
+
+model DailyPlan {
+  id              String   @id @default(cuid())
+  userId          String
+  date            String // YYYY-MM-DD (local date key)
+  durationMinutes Int // 15 | 30 | 60
+  itemsJson       String   @default("[]") // [{ module, minutes, reason }]
+  focusAreasJson  String   @default("[]")
+  completed       Boolean  @default(false)
+  progressPct     Float    @default(0)
+  createdAt       DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, date, durationMinutes])
+  @@index([userId, date])
+}
+
+model ActivityLog {
+  id          String   @id @default(cuid())
+  userId      String
+  date        String // YYYY-MM-DD
+  module      String
+  durationSec Int      @default(0)
+  xpEarned    Int      @default(0)
+  score       Float?
+  createdAt   DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, date])
+}
+
+// ─────────────────────── Admin: content generation ────────────────────────
+
+model ContentGenerationJob {
+  id           String    @id @default(cuid())
+  type         String // reading | repeat | short_answer | sentence_build | story | open_question | vocabulary
+  requested    Int       @default(0)
+  generated    Int       @default(0)
+  status       String    @default("pending") // pending | running | completed | failed
+  model        String?
+  errorMessage String?
+  createdAt    DateTime  @default(now())
+  completedAt  DateTime?
+}
